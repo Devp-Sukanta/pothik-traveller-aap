@@ -18,6 +18,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import {
+  useSavedTravellers,
+  addTraveller,
+  type TravellerProfile,
+} from "../utils/travellers";
+
+import { addTickets } from "../utils/tickets";
+
 const COLORS = {
   primary: "#073B4C",
   secondary: "#0B777C",
@@ -34,13 +42,6 @@ const COLORS = {
 const FONT = "Federant";
 const GST_RATE = 0.18;
 const MAX_PERSONS = 20;
-
-type TravellerProfile = {
-  id: string;
-  fullName: string;
-  age: string;
-  gender: string;
-};
 
 const formatPrice = (amount: number) =>
   `₹${amount.toLocaleString("en-IN", {
@@ -67,26 +68,29 @@ export default function CheckoutScreen() {
   }>();
 
   const tourName =
-    params.tourName || params.packageName || "Selected Tour Package";
+    params.tourName ||
+    params.packageName ||
+    "Selected Tour Package";
 
   const pricePerPerson = parsePrice(
     params.pricePerPerson || params.price
   );
 
-  const [persons, setPersons] = useState(1);
+  // Shared in-memory traveller list.
+  const savedTravellers = useSavedTravellers();
 
-  // Demo saved profiles.
-  // Replace these with profiles loaded from your backend.
-  const [savedTravellers, setSavedTravellers] = useState<
-    TravellerProfile[]
-  >([]);
+  const [persons, setPersons] = useState(1);
 
   const [travellers, setTravellers] = useState<
     (TravellerProfile | null)[]
   >([null]);
 
-  const [showTravellerModal, setShowTravellerModal] = useState(false);
-  const [showAddTraveller, setShowAddTraveller] = useState(false);
+  const [showTravellerModal, setShowTravellerModal] =
+    useState(false);
+
+  const [showAddTraveller, setShowAddTraveller] =
+    useState(false);
+
   const [activeTravellerIndex, setActiveTravellerIndex] =
     useState<number | null>(null);
 
@@ -95,7 +99,6 @@ export default function CheckoutScreen() {
   const [newGender, setNewGender] = useState("");
 
   // Keep traveller cards in sync with person count.
-  // Existing selections are preserved where possible.
   useEffect(() => {
     setTravellers((current) =>
       Array.from(
@@ -105,7 +108,7 @@ export default function CheckoutScreen() {
     );
   }, [persons]);
 
-  // Price calculations
+  // Price calculations.
   const subtotal = useMemo(
     () => persons * pricePerPerson,
     [persons, pricePerPerson]
@@ -136,14 +139,20 @@ export default function CheckoutScreen() {
     );
   };
 
-  // Open saved traveller selector
+  // Open saved traveller selector.
   const openTravellerSelector = (index: number) => {
     setActiveTravellerIndex(index);
     setShowAddTraveller(false);
     setShowTravellerModal(true);
   };
 
-  // Prevent selecting the same person twice.
+  const closeTravellerModal = () => {
+    setShowTravellerModal(false);
+    setShowAddTraveller(false);
+    setActiveTravellerIndex(null);
+  };
+
+  // Prevent selecting the same traveller twice.
   const isTravellerAlreadySelected = (id: string) => {
     return travellers.some(
       (item, index) =>
@@ -168,11 +177,10 @@ export default function CheckoutScreen() {
       return updated;
     });
 
-    setShowTravellerModal(false);
-    setActiveTravellerIndex(null);
+    closeTravellerModal();
   };
 
-  // Add a new traveller and select them immediately.
+  // Add a new traveller to the shared store and select immediately.
   const addNewTraveller = () => {
     const age = Number(newAge);
 
@@ -193,17 +201,18 @@ export default function CheckoutScreen() {
     }
 
     const newTraveller: TravellerProfile = {
-      id: `${Date.now()}`,
+      id: `traveller-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`,
       fullName: newName.trim(),
       age: String(age),
-      gender: newGender,
+      gender: newGender as TravellerProfile["gender"],
     };
 
-    setSavedTravellers((current) => [
-      ...current,
-      newTraveller,
-    ]);
+    // Add to shared traveller list.
+    addTraveller(newTraveller);
 
+    // Automatically assign to the active traveller slot.
     if (activeTravellerIndex !== null) {
       setTravellers((current) => {
         const updated = [...current];
@@ -215,11 +224,72 @@ export default function CheckoutScreen() {
     setNewName("");
     setNewAge("");
     setNewGender("");
-    setShowAddTraveller(false);
-    setShowTravellerModal(false);
-    setActiveTravellerIndex(null);
+
+    closeTravellerModal();
   };
 
+  // Create one ticket for each traveller after demo payment success.
+  const completeDemoPayment = () => {
+    if (pricePerPerson <= 0) {
+      Alert.alert(
+        "Price unavailable",
+        "Please select a valid tour package."
+      );
+      return;
+    }
+
+    if (!allTravellersSelected) {
+      Alert.alert(
+        "Traveller details required",
+        "Please select all travellers before proceeding."
+      );
+      return;
+    }
+
+    const bookingTimestamp = Date.now();
+
+    const bookingId = `PTH${bookingTimestamp}`;
+    const paymentId = `DEMO${bookingTimestamp}`;
+
+    const amountPerPerson = grandTotal / persons;
+
+    const bookingTickets = travellers.map(
+      (traveller, index) => ({
+        id: `TKT${bookingTimestamp}${index + 1}`,
+        bookingId,
+        destination: tourName,
+        location: tourName,
+        date: "Date to be confirmed",
+        duration: "As per package",
+        travelers: persons,
+        travellerName: traveller!.fullName,
+        travellerAge: traveller!.age,
+        travellerGender: traveller!.gender,
+        amount: amountPerPerson,
+        paymentId,
+        status: "upcoming" as const,
+      })
+    );
+
+    // Save all tickets in the shared in-memory ticket store.
+    addTickets(bookingTickets);
+
+    Alert.alert(
+      "Payment Successful!",
+      `Your demo payment was successful.\n\nBooking ID: ${bookingId}\nTravellers: ${persons}\nTickets generated: ${bookingTickets.length}\nAmount Paid: ${formatPrice(grandTotal)}`,
+      [
+        {
+          text: "View My Tickets",
+          onPress: () => {
+            router.replace("/tickets" as any);
+          },
+        },
+      ],
+      { cancelable: false }
+    );
+  };
+
+  // Demo payment selector.
   const handlePayment = () => {
     if (pricePerPerson <= 0) {
       Alert.alert(
@@ -237,23 +307,35 @@ export default function CheckoutScreen() {
       return;
     }
 
-    // TODO: Razorpay integration.
-    // Create order through backend.
-    // Open Razorpay Checkout.
-    // Verify payment signature through backend.
-    // Confirm booking only after verification.
-
     Alert.alert(
-      "Payment integration pending",
-      `Your payable amount is ${formatPrice(grandTotal)}. Razorpay Checkout will be connected here.`
+      "Demo Payment",
+      `Pay ${formatPrice(grandTotal)} for ${persons} traveller(s)?\n\nChoose a payment result to test the booking flow.`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Simulate Failure",
+          style: "destructive",
+          onPress: () => {
+            Alert.alert(
+              "Payment Failed",
+              "Your demo payment was unsuccessful. No tickets have been generated. You can try again."
+            );
+          },
+        },
+        {
+          text: "Simulate Success",
+          onPress: completeDemoPayment,
+        },
+      ]
     );
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <StatusBar
-        barStyle="dark-content"
-      />
+      <StatusBar barStyle="dark-content" />
 
       {/* HEADER */}
       <View style={styles.header}>
@@ -289,6 +371,7 @@ export default function CheckoutScreen() {
                 color={COLORS.white}
               />
             </View>
+
             <Text style={styles.progressText}>Package</Text>
           </View>
 
@@ -298,7 +381,10 @@ export default function CheckoutScreen() {
             <View style={styles.activeStep}>
               <Text style={styles.activeStepText}>2</Text>
             </View>
-            <Text style={styles.activeProgressText}>Checkout</Text>
+
+            <Text style={styles.activeProgressText}>
+              Checkout
+            </Text>
           </View>
 
           <View style={styles.progressLine} />
@@ -307,6 +393,7 @@ export default function CheckoutScreen() {
             <View style={styles.pendingStep}>
               <Text style={styles.pendingStepText}>3</Text>
             </View>
+
             <Text style={styles.progressText}>Payment</Text>
           </View>
         </View>
@@ -338,7 +425,9 @@ export default function CheckoutScreen() {
 
               <Text style={styles.packagePrice}>
                 {formatPrice(pricePerPerson)}
-                <Text style={styles.perPerson}> / person</Text>
+                <Text style={styles.perPerson}>
+                  {" "}/ person
+                </Text>
               </Text>
             </View>
           </View>
@@ -362,6 +451,7 @@ export default function CheckoutScreen() {
                 <Text style={styles.travellerTitle}>
                   Number of persons
                 </Text>
+
                 <Text style={styles.travellerSubtitle}>
                   Select your travelling group size
                 </Text>
@@ -398,7 +488,8 @@ export default function CheckoutScreen() {
                 disabled={persons >= MAX_PERSONS}
                 style={[
                   styles.counterButton,
-                  persons >= MAX_PERSONS && styles.disabledCounter,
+                  persons >= MAX_PERSONS &&
+                    styles.disabledCounter,
                 ]}
                 activeOpacity={0.7}
               >
@@ -463,6 +554,7 @@ export default function CheckoutScreen() {
                       size={15}
                       color={COLORS.secondary}
                     />
+
                     <Text style={styles.selectedBadgeText}>
                       Selected
                     </Text>
@@ -495,7 +587,9 @@ export default function CheckoutScreen() {
                   </View>
 
                   <TouchableOpacity
-                    onPress={() => openTravellerSelector(index)}
+                    onPress={() =>
+                      openTravellerSelector(index)
+                    }
                     activeOpacity={0.7}
                     style={styles.changeButton}
                   >
@@ -508,7 +602,9 @@ export default function CheckoutScreen() {
                 <TouchableOpacity
                   style={styles.selectTravellerButton}
                   activeOpacity={0.8}
-                  onPress={() => openTravellerSelector(index)}
+                  onPress={() =>
+                    openTravellerSelector(index)
+                  }
                 >
                   <Ionicons
                     name="person-add-outline"
@@ -553,6 +649,7 @@ export default function CheckoutScreen() {
               <Text style={styles.priceLabel}>
                 Price per person
               </Text>
+
               <Text style={styles.priceValue}>
                 {formatPrice(pricePerPerson)}
               </Text>
@@ -562,6 +659,7 @@ export default function CheckoutScreen() {
               <Text style={styles.priceLabel}>
                 Number of persons
               </Text>
+
               <Text style={styles.priceValue}>
                 × {persons}
               </Text>
@@ -571,6 +669,7 @@ export default function CheckoutScreen() {
               <Text style={styles.subtotalLabel}>
                 Package Subtotal
               </Text>
+
               <Text style={styles.subtotalValue}>
                 {formatPrice(subtotal)}
               </Text>
@@ -579,8 +678,11 @@ export default function CheckoutScreen() {
             <View style={styles.priceRow}>
               <View style={styles.gstLabelContainer}>
                 <Text style={styles.priceLabel}>GST</Text>
+
                 <View style={styles.gstBadge}>
-                  <Text style={styles.gstBadgeText}>18%</Text>
+                  <Text style={styles.gstBadgeText}>
+                    18%
+                  </Text>
                 </View>
               </View>
 
@@ -596,6 +698,7 @@ export default function CheckoutScreen() {
                 <Text style={styles.grandTotalLabel}>
                   Grand Total
                 </Text>
+
                 <Text style={styles.inclusiveText}>
                   Inclusive of 18% GST
                 </Text>
@@ -620,17 +723,19 @@ export default function CheckoutScreen() {
 
           <View style={styles.secureContent}>
             <Text style={styles.secureTitle}>
-              Secure Payment
+              Payment Testing Mode
             </Text>
+
             <Text style={styles.secureDescription}>
-              Your payment will be processed securely through
-              Razorpay.
+              This is a simulated payment flow. No actual money
+              will be charged and no Razorpay transaction will
+              take place.
             </Text>
           </View>
 
           <Ionicons
-            name="lock-closed-outline"
-            size={18}
+            name="flask-outline"
+            size={19}
             color={COLORS.secondary}
           />
         </View>
@@ -642,6 +747,7 @@ export default function CheckoutScreen() {
           <Text style={styles.bottomLabel}>
             Total Payable
           </Text>
+
           <Text style={styles.bottomAmount}>
             {formatPrice(grandTotal)}
           </Text>
@@ -660,7 +766,7 @@ export default function CheckoutScreen() {
           activeOpacity={0.85}
         >
           <Text style={styles.payButtonText}>
-            Proceed to Pay
+            Simulate Payment
           </Text>
 
           <Ionicons
@@ -677,11 +783,7 @@ export default function CheckoutScreen() {
         transparent
         animationType="slide"
         statusBarTranslucent
-        onRequestClose={() => {
-          setShowTravellerModal(false);
-          setShowAddTraveller(false);
-          setActiveTravellerIndex(null);
-        }}
+        onRequestClose={closeTravellerModal}
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
@@ -690,11 +792,7 @@ export default function CheckoutScreen() {
           <TouchableOpacity
             style={styles.modalBackdrop}
             activeOpacity={1}
-            onPress={() => {
-              setShowTravellerModal(false);
-              setShowAddTraveller(false);
-              setActiveTravellerIndex(null);
-            }}
+            onPress={closeTravellerModal}
           />
 
           <View style={styles.modalContent}>
@@ -718,11 +816,7 @@ export default function CheckoutScreen() {
               </View>
 
               <TouchableOpacity
-                onPress={() => {
-                  setShowTravellerModal(false);
-                  setShowAddTraveller(false);
-                  setActiveTravellerIndex(null);
-                }}
+                onPress={closeTravellerModal}
                 style={styles.modalClose}
               >
                 <Ionicons
@@ -798,6 +892,22 @@ export default function CheckoutScreen() {
                       </Text>
                     </View>
                   )}
+
+                  {savedTravellers.length > 0 &&
+                    savedTravellers.every((item) =>
+                      isTravellerAlreadySelected(item.id)
+                    ) && (
+                      <View style={styles.noTraveller}>
+                        <Text style={styles.noTravellerTitle}>
+                          All profiles are assigned
+                        </Text>
+
+                        <Text style={styles.noTravellerText}>
+                          Add another traveller or change an
+                          existing assignment.
+                        </Text>
+                      </View>
+                    )}
                 </ScrollView>
 
                 <TouchableOpacity
@@ -843,7 +953,9 @@ export default function CheckoutScreen() {
                   keyboardType="number-pad"
                   value={newAge}
                   onChangeText={(value) =>
-                    setNewAge(value.replace(/\D/g, "").slice(0, 3))
+                    setNewAge(
+                      value.replace(/\D/g, "").slice(0, 3)
+                    )
                   }
                   returnKeyType="done"
                 />
@@ -1413,7 +1525,7 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
   },
   payButton: {
-    flex: 1.15,
+    flex: 1.35,
     minHeight: 53,
     borderRadius: 16,
     backgroundColor: COLORS.primary,
@@ -1428,7 +1540,7 @@ const styles = StyleSheet.create({
   },
   payButtonText: {
     fontFamily: FONT,
-    fontSize: 15,
+    fontSize: 14,
     color: COLORS.white,
   },
   modalOverlay: {

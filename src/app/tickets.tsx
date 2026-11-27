@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { useTickets } from "../utils/tickets";
 
 const COLORS = {
   primary: "#073B4C",
@@ -23,28 +24,17 @@ const COLORS = {
   border: "#E8EEEE",
 };
 
-type Ticket = {
-  id: string;
-  destination: string;
-  location: string;
-  date: string;
-  duration: string;
-  travelers: number;
-  bookingId: string;
-  amount: string;
-  status: "Upcoming" | "Completed" | "Cancelled";
-};
-
-const tickets: Ticket[] = [];
-
 const FILTERS = ["Upcoming", "Completed", "Cancelled"] as const;
 
 export default function MyTicketsScreen() {
   const [activeFilter, setActiveFilter] =
     useState<(typeof FILTERS)[number]>("Upcoming");
 
+  // Read tickets from the shared in-memory store
+  const tickets = useTickets();
+
   const filteredTickets = tickets.filter(
-    (ticket) => ticket.status === activeFilter
+    (ticket) => ticket.status === activeFilter.toLowerCase()
   );
 
   return (
@@ -100,7 +90,8 @@ export default function MyTicketsScreen() {
               Every trip tells a story.
             </Text>
             <Text style={styles.summaryDescription}>
-              Keep your bookings and travel plans close.
+              You have {tickets.length} ticket
+              {tickets.length === 1 ? "" : "s"} in your collection.
             </Text>
           </View>
 
@@ -141,80 +132,126 @@ export default function MyTicketsScreen() {
         {/* Ticket list / Empty state */}
         {filteredTickets.length > 0 ? (
           <View style={styles.ticketList}>
-            {filteredTickets.map((ticket) => (
-              <View key={ticket.id} style={styles.ticketCard}>
-                <View style={styles.ticketTop}>
-                  <View>
-                    <Text style={styles.ticketLabel}>DESTINATION</Text>
-                    <Text style={styles.destination}>
-                      {ticket.destination}
-                    </Text>
-                    <Text style={styles.location}>
-                      <Ionicons
-                        name="location-outline"
-                        size={12}
-                        color={COLORS.secondary}
-                      />{" "}
-                      {ticket.location}
-                    </Text>
-                  </View>
+            {filteredTickets.map((ticket) => {
+              const statusLabel =
+                ticket.status.charAt(0).toUpperCase() +
+                ticket.status.slice(1);
 
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      ticket.status === "Completed" &&
-                        styles.completedBadge,
-                      ticket.status === "Cancelled" &&
-                        styles.cancelledBadge,
-                    ]}
-                  >
-                    <Text
+              return (
+                <View key={ticket.id} style={styles.ticketCard}>
+                  <View style={styles.ticketTop}>
+                    <View style={styles.destinationContainer}>
+                      <Text style={styles.ticketLabel}>DESTINATION</Text>
+                      <Text style={styles.destination}>
+                        {ticket.destination}
+                      </Text>
+                      <View style={styles.locationRow}>
+                        <Ionicons
+                          name="location-outline"
+                          size={12}
+                          color={COLORS.secondary}
+                        />
+                        <Text style={styles.location}>
+                          {ticket.location}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View
                       style={[
-                        styles.statusText,
-                        ticket.status === "Completed" &&
-                          styles.completedText,
-                        ticket.status === "Cancelled" &&
-                          styles.cancelledText,
+                        styles.statusBadge,
+                        ticket.status === "completed" &&
+                          styles.completedBadge,
+                        ticket.status === "cancelled" &&
+                          styles.cancelledBadge,
                       ]}
                     >
-                      {ticket.status}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.dashedDivider} />
-
-                <View style={styles.detailsRow}>
-                  <TicketDetail
-                    icon="calendar-outline"
-                    label="TRAVEL DATE"
-                    value={ticket.date}
-                  />
-                  <TicketDetail
-                    icon="time-outline"
-                    label="DURATION"
-                    value={ticket.duration}
-                  />
-                  <TicketDetail
-                    icon="people-outline"
-                    label="TRAVELERS"
-                    value={`${ticket.travelers}`}
-                  />
-                </View>
-
-                <View style={styles.ticketFooter}>
-                  <View>
-                    <Text style={styles.bookingLabel}>BOOKING ID</Text>
-                    <Text style={styles.bookingId}>{ticket.bookingId}</Text>
+                      <Text
+                        style={[
+                          styles.statusText,
+                          ticket.status === "completed" &&
+                            styles.completedText,
+                          ticket.status === "cancelled" &&
+                            styles.cancelledText,
+                        ]}
+                      >
+                        {statusLabel}
+                      </Text>
+                    </View>
                   </View>
 
-                  <View style={styles.amountContainer}>
-                    <Text style={styles.bookingLabel}>TOTAL PAID</Text>
-                    <Text style={styles.amount}>{ticket.amount}</Text>
+                  <View style={styles.dashedDivider} />
+
+                  {/* Journey details */}
+                  <View style={styles.detailsRow}>
+                    <TicketDetail
+                      icon="calendar-outline"
+                      label="TRAVEL DATE"
+                      value={ticket.date}
+                    />
+                    <TicketDetail
+                      icon="time-outline"
+                      label="DURATION"
+                      value={ticket.duration}
+                    />
+                    <TicketDetail
+                      icon="people-outline"
+                      label="TRAVELERS"
+                      value={`${ticket.travelers}`}
+                    />
+                  </View>
+
+                  {/* Traveller information */}
+                  <View style={styles.travellerInfo}>
+                    <View style={styles.travellerIcon}>
+                      <Ionicons
+                        name="person-outline"
+                        size={17}
+                        color={COLORS.secondary}
+                      />
+                    </View>
+
+                    <View style={styles.travellerText}>
+                      <Text style={styles.bookingLabel}>
+                        TICKET HOLDER
+                      </Text>
+                      <Text style={styles.travellerName}>
+                        {ticket.travellerName || "Traveller"}
+                      </Text>
+                      <Text style={styles.travellerMeta}>
+                        {[
+                          ticket.travellerAge
+                            ? `${ticket.travellerAge} years`
+                            : null,
+                          ticket.travellerGender || null,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Booking information */}
+                  <View style={styles.ticketFooter}>
+                    <View>
+                      <Text style={styles.bookingLabel}>BOOKING ID</Text>
+                      <Text style={styles.bookingId}>
+                        {ticket.bookingId}
+                      </Text>
+                    </View>
+
+                    <View style={styles.amountContainer}>
+                      <Text style={styles.bookingLabel}>
+                        TICKET AMOUNT
+                      </Text>
+                      <Text style={styles.amount}>
+                        ₹{Number(ticket.amount).toLocaleString("en-IN")}
+                      </Text>
+                    </View>
                   </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
           </View>
         ) : (
           <View style={styles.emptyCard}>
@@ -431,6 +468,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "flex-start",
   },
+  destinationContainer: {
+    flex: 1,
+    marginRight: 10,
+  },
   ticketLabel: {
     fontFamily: "Federant",
     color: COLORS.muted,
@@ -443,11 +484,16 @@ const styles = StyleSheet.create({
     fontSize: 20,
     marginTop: 5,
   },
+  locationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 5,
+    gap: 3,
+  },
   location: {
     fontFamily: "Federant",
     color: COLORS.muted,
     fontSize: 10,
-    marginTop: 5,
   },
   statusBadge: {
     backgroundColor: "#E6F3EE",
@@ -497,6 +543,40 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 11,
   },
+
+  travellerInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F5F8F7",
+    borderRadius: 12,
+    padding: 11,
+    marginTop: 17,
+  },
+  travellerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: "#E5F0ED",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 10,
+  },
+  travellerText: {
+    flex: 1,
+  },
+  travellerName: {
+    fontFamily: "Federant",
+    color: COLORS.primary,
+    fontSize: 12,
+    marginTop: 3,
+  },
+  travellerMeta: {
+    fontFamily: "Federant",
+    color: COLORS.muted,
+    fontSize: 9,
+    marginTop: 2,
+  },
+
   ticketFooter: {
     flexDirection: "row",
     justifyContent: "space-between",
